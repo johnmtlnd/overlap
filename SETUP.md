@@ -66,8 +66,8 @@ commit.
 Sign-in emails send people back to your site, and Supabase will only do that
 for addresses it knows. **Authentication → URL Configuration**:
 
-- **Site URL**: your site's address, for example `https://yourname.github.io/overlap/`
-- **Redirect URLs** → Add: `https://yourname.github.io/overlap/**`
+- **Site URL**: your site's address, for example `https://www.frenn.club/`
+- **Redirect URLs** → Add: `https://www.frenn.club/**`
 
 The `/**` matters. Skip this and sign-in fails with no useful message.
 
