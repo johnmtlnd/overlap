@@ -1,0 +1,46 @@
+# ============================================================
+#  Keep the database awake
+#
+#  Supabase pauses free projects after about a week of no
+#  activity. Your data is safe and resuming is two clicks, but
+#  the app just stops working until someone notices.
+#
+#  This pings the database once a day so it never looks idle.
+#
+#  SETUP: repo → Settings → Secrets and variables → Actions →
+#  New repository secret. Add two:
+#    SUPABASE_URL       your https://xxxx.supabase.co address
+#    SUPABASE_ANON_KEY  the long anon public key
+#
+#  (Same values as config.js, which is public anyway. They're
+#  secrets here only because that's how Actions passes values.)
+#
+#  One caveat, honestly: GitHub disables scheduled jobs on repos
+#  with no commits for 60 days and emails you a link to switch
+#  it back on.
+# ============================================================
+
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "41 12 * * *"   # once a day, 12:41 UTC
+  workflow_dispatch:         # and a manual button in the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Touch the database
+        run: |
+          code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/categories?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}")
+          echo "Supabase replied $code"
+          # 200 means it ran the query. Row-level security returns an
+          # empty list to a signed-out caller, which is correct and
+          # still counts as activity.
+          if [ "$code" != "200" ]; then
+            echo "::error::Expected 200, got $code. Check the two secrets."
+            exit 1
+          fi

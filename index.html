@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Overlap</title>
+  <meta name="description" content="See where your friend group overlaps.">
+  <meta name="theme-color" content="#EEEFF2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Overlap">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+
+  <!-- The look is one line. Swap theme-glass.css for another theme file
+       (the black-and-white one, later) and nothing else changes. -->
+  <link rel="stylesheet" href="theme-glass.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="bar" id="bar"></header>
+  <main id="app" aria-live="polite"></main>
+  <div id="toast" role="status"></div>
+  <noscript><p style="padding:24px">This needs JavaScript.</p></noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
