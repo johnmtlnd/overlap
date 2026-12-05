@@ -1,4 +1,4 @@
-"""Render the group sky with a realistic eight-person group and save screenshots.
+"""Render the group picture with a realistic eight-person group and save screenshots.
    Not a test: a way to look at it.   python3 test/sky_preview.py <outdir>"""
 import json, os, random, subprocess, sys, time, urllib.parse
 from playwright.sync_api import sync_playwright
@@ -91,7 +91,7 @@ try:
             ctx = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=w < 600, has_touch=w < 600, color_scheme=scheme)
             ctx.route("**/config.js", lambda r: r.fulfill(content_type="text/javascript", body=f'export const CONFIG = {{ NAME: "Overlap", SUPABASE_URL: "{SB}", SUPABASE_ANON_KEY: "anon" }};'))
             ctx.route(f"{SB}/**", handler)
-            ctx.add_init_script(f"localStorage.setItem('overlap.session', {json.dumps(SESSION)});")
+            ctx.add_init_script(f"localStorage.setItem('overlap.session', {json.dumps(SESSION)}); localStorage.setItem('overlap.onboarded.{ME}', '1');")
             pg = ctx.new_page(); errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
@@ -99,14 +99,18 @@ try:
             return pg, errs
         for scheme in ("light", "dark"):
             pg, errs = page(scheme)
-            pg.screenshot(path=f"{OUT}/{scheme}-1-rest.png"); print("group-view fit", pg.evaluate("[document.querySelector('#sky').__sky.fit, document.querySelector('#sky').__sky.to.extent]"))
-            pg.evaluate("document.querySelector('#sky').__sky.cam.yaw += 1.1; document.querySelector('#sky').__sky.cam.pitch = 0.6"); pg.wait_for_timeout(300)
-            pg.screenshot(path=f"{OUT}/{scheme}-2-rotated.png")
+            pg.screenshot(path=f"{OUT}/{scheme}-1-rest.png")
+            pg.click("#seg button[data-mode=you]"); pg.wait_for_timeout(2000)
+            pg.screenshot(path=f"{OUT}/{scheme}-2-you.png")
+            pg.click("#seg button[data-mode=group]"); pg.wait_for_timeout(1500)
             if scheme == "light":
-                big = max(pg.evaluate("document.querySelector('#sky').__items()"), key=lambda i: i["r"] if i["kind"] == "body" else 0)
-                pg.touchscreen.tap(big["x"], big["y"]); pg.wait_for_timeout(1200); pg.screenshot(path=f"{OUT}/{scheme}-3-body.png")
-                pg.touchscreen.tap(6, 330); pg.wait_for_timeout(300)
-                pg.click("#seg button[data-mode=you]"); pg.wait_for_timeout(1500); pg.screenshot(path=f"{OUT}/{scheme}-4-you.png"); print("you-view fit", pg.evaluate("[document.querySelector('#sky').__sky.fit, document.querySelector('#sky').__sky.to.extent, document.querySelector('#sky').__sky.cam.zoom]"))
+                nodes = [i for i in pg.evaluate("document.querySelector('#sky').__items()") if i["kind"] == "body"]
+                n = nodes[len(nodes) // 2]
+                pg.touchscreen.tap(n["x"], n["y"]); pg.wait_for_timeout(1200); pg.screenshot(path=f"{OUT}/{scheme}-3-interest.png")
+                pg.click("#done"); pg.wait_for_timeout(300)
+                name = next(i for i in pg.evaluate("document.querySelector('#sky').__items()") if i["kind"] == "name" and i["id"] != ME)
+                pg.touchscreen.tap(name["x"] + name["w"] / 2, name["y"] + name["h"] / 2); pg.wait_for_timeout(1200)
+                pg.screenshot(path=f"{OUT}/{scheme}-4-person.png")
             print(scheme, "errors:", errs)
         pg, errs = page("light", 1100, 800)
         pg.screenshot(path=f"{OUT}/desktop.png")

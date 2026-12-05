@@ -3,7 +3,7 @@
 Put a friend group's tastes in one place and see where everyone overlaps.
 Each person writes what they like, don't like, and can't stand. A function
 turns those into short concepts, so "felines" and "cats" count as the same
-thing, and the app draws the group as a map, with a Venn for any two people.
+thing, and the app draws the group as overlapping bubbles: one per person, overlapping as much as they share.
 
 **Start with [SETUP.md](SETUP.md).** Every step is a web page, no terminal.
 
@@ -13,11 +13,11 @@ thing, and the app draws the group as a map, with a Venn for any two people.
 
 ```
 index.html              the whole app shell
-app.js                  views and routing: map, pair, profile, groups
+app.js                  views and routing: welcome, hub, group picture, pair, your answers
 api.js                  Supabase over plain fetch (auth carried over from Offcuts)
-geometry.js             2D/3D layout and Venn sizing, pure functions
-sky.js                  the group picture's model: bodies, dust, layout, camera maths
-sky-view.js             draws it on a canvas, handles drag, pinch and tap
+geometry.js             Venn sizing (lens maths), pure functions
+sky.js                  the group picture's model: interests, bubble simulation, node placement
+sky-view.js             draws it on a canvas, handles pan, pinch and tap
 theme-glass.css         the look. Same file as Offcuts, swap it for a new theme
 app.css, sky.css        components and the sky screen, aesthetic-neutral
 sw.js, manifest         installable, loads offline

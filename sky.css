@@ -13,11 +13,10 @@ body.immersive #app { padding: 0; }
 .sky-stage {
   position: fixed; inset: 0; overflow: hidden;
   background:
-    radial-gradient(70% 55% at 50% 38%, color-mix(in srgb, var(--ink) 5%, transparent), transparent 70%);
+    radial-gradient(70% 55% at 50% 38%, color-mix(in srgb, var(--ink) 3%, transparent), transparent 70%);
   -webkit-user-select: none; user-select: none;
 }
-.sky-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; outline: none; }
-.sky-stage canvas:active { cursor: grabbing; }
+.sky-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; outline: none; }
 
 /* ---- the glass material, once ----------------------------------- */
 .glass {
@@ -109,14 +108,12 @@ body.immersive #app { padding: 0; }
 .inset .lbl { font-weight: 600; overflow-wrap: anywhere; }
 .inset .lbl small { display: block; font-weight: 400; font-size: var(--text-xs); color: var(--ink-soft); }
 .inset .val { font-variant-numeric: tabular-nums; color: var(--ink-soft); font-size: var(--text-sm); white-space: nowrap; }
-.dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55); }
-.dot.dashed { box-shadow: none; outline: 1.5px dashed currentColor; outline-offset: 2px; }
-.dot.double { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px currentColor; }
 
 .sheet-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.sheet-actions .btn { flex: 1; min-width: 9rem; display: inline-grid; place-items: center; text-decoration: none; text-align: center; }
+.sheet-actions .btn { flex: 1; min-width: 8rem; padding: 0 var(--space-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheet-note { font-size: var(--text-sm); color: var(--ink-soft); margin: 0; }
-.legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-size: var(--text-xs); color: var(--ink-soft); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sheet-title .btn.quiet { min-height: 32px; padding: 0 var(--space-3); }
+.pdot { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1.5px solid var(--ink-faint); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pdot.me { border-color: var(--ink); }
 
 @media (prefers-reduced-motion: reduce) { .sheet, .seg2 .thumb { transition: none; } }

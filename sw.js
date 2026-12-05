@@ -7,7 +7,7 @@
    will happily serve the old one forever.
    ============================================================ */
 
-const SHELL_V = "shell-v3";
+const SHELL_V = "shell-v4";
 const SHELL = [
   "./",
   "./index.html",
