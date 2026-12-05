@@ -264,7 +264,7 @@ create table if not exists facets (
   category_id   uuid not null references categories(id),
   concept       text not null check (char_length(concept) between 1 and 60),
   stance        text not null check (stance in ('like','dislike','dealbreaker')),
-  embedding     extensions.vector(1536) not null,
+  embedding     extensions.vector(384) not null,
   created_at    timestamptz not null default now()
 );
 alter table facets enable row level security;
@@ -283,9 +283,11 @@ create table if not exists app_settings (
 alter table app_settings enable row level security;
 
 -- Cosine similarity above which two concepts count as "the same thing".
--- This is a starting guess, not a measured number. Tune it against
--- real pairs once people have typed real things.
-insert into app_settings (key, value) values ('match_threshold', 0.5)
+-- Set from measurements of gte-small on "concept, short description" text:
+-- real synonyms scored 0.87 to 0.99, unrelated pairs 0.74 to 0.86. Neighbours
+-- like cats and dogs score higher than that and will match; that is a limit of
+-- a small model. Tune against real pairs once people have typed real things.
+insert into app_settings (key, value) values ('match_threshold', 0.86)
   on conflict (key) do nothing;
 
 create table if not exists stance_weights (
@@ -342,7 +344,7 @@ set search_path = public, extensions
 as $$
 #variable_conflict use_column
 declare
-  thr numeric := coalesce((select value from app_settings where key = 'match_threshold'), 0.5);
+  thr numeric := coalesce((select value from app_settings where key = 'match_threshold'), 0.86);
 begin
   if not is_member(p_group) then
     raise exception 'not a member of this group' using errcode = '42501';

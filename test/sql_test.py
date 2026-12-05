@@ -5,7 +5,7 @@ things that must not be wrong: who can see what, and how overlap scores.
 
 Two stand-ins, both only for this test:
   * Supabase's `auth` schema (auth.users, auth.uid()) is stubbed.
-  * pgvector is not installed here, so `extensions.vector(1536)` becomes
+  * pgvector is not installed here, so `extensions.vector(384)` becomes
     float8[] and `<=>` is a plain cosine-distance operator with the same
     meaning. Everything else in the schema runs unmodified. Real pgvector
     behaviour (operator, index, storage) is NOT exercised by this test.
@@ -78,7 +78,7 @@ try:
 
     sql = open(os.path.join(ROOT, "db", "schema.sql")).read()
     sql = sql.replace("create extension if not exists vector with schema extensions;", "")
-    sql = sql.replace("extensions.vector(1536)", "float8[]")
+    sql = sql.replace("extensions.vector(384)", "float8[]")
     sql = sql.replace("notify pgrst, 'reload schema';", "")
     cur.execute(sql)
     # Deliberately NO blanket grant here. A fresh Supabase project gives the API roles nothing by

@@ -18,7 +18,9 @@ import {
   api, ingest, isConfigured, consumeRedirect, loadUser,
   isSignedIn, sendMagicLink, signOut,
 } from "./api.js";
-import { layoutMap, scoreToDistance, vennLayout } from "./geometry.js";
+import { vennLayout } from "./geometry.js";
+import { buildSky } from "./sky.js";
+import { Sky } from "./sky-view.js";
 
 const $app = document.getElementById("app");
 const $bar = document.getElementById("bar");
@@ -119,6 +121,7 @@ async function joinPending() {
 }
 
 async function route() {
+  leaveSky();
   const token = ++nav;
   const stale = () => token !== nav;
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
@@ -262,75 +265,255 @@ const pairHref = (gid, a, b) =>
   a === me.id ? `#/g/${gid}/p/${b}` : `#/g/${gid}/p/${a}?vs=${b}`;
 
 /* ============================================================
-   GROUP: the map
+   GROUP: the sky
+   A full-bleed canvas with glass controls over it and a sheet
+   underneath. Tapping a star or a bubble selects it; the sheet
+   says what it is. The sheet also holds the plain-text version of
+   everything the picture shows, so nothing depends on the canvas.
    ============================================================ */
+let activeSky = null, activeCleanup = null;
+function leaveSky() {
+  activeCleanup?.(); activeCleanup = null;
+  activeSky?.destroy(); activeSky = null;
+  document.body.classList.remove("immersive");
+}
+
+const ICON = {
+  back: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>`,
+  invite: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M19 8v6M16 11h6"/></svg>`,
+  x: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+};
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
 async function viewGroup(gid, showInvite, stale) {
   const G = await loadGroup(gid);
   if (stale()) return;
   const { people, n, score } = G;
-  const others = people.filter((p) => p.user_id !== me.id);
+  const model = buildSky({ people, facets: G.facets, overlaps: G.overlaps, cats });
   const mine = n[me.id] || 0;
+  const nameFor = (id) => (id === me.id ? "You" : nameOf(G.byId[id]));
+  const catLabel = (id) => catsById[id]?.label || "";
+  const catSlug = (id) => catsById[id]?.slug || "";
+  const dotStyle = (id) => `background:var(--cat-${esc(catSlug(id))}, var(--ink-faint));color:var(--cat-${esc(catSlug(id))}, var(--ink-faint))`;
+  const bodyById = Object.fromEntries(model.bodies.map((b) => [b.id, b]));
+  const others = people.filter((p) => p.user_id !== me.id);
 
-  bar({
-    title: G.group.name, back: "#/",
-    action: `<button class="btn" id="inv" type="button">Invite</button>`,
+  bar({ title: "" });
+  document.body.classList.add("immersive");
+  $app.innerHTML = `
+    <div class="sky-stage" id="stage">
+      <canvas id="sky" role="img" tabindex="0"
+        aria-label="Interest map: ${people.length} ${people.length === 1 ? "person" : "people"} and ${model.bodies.length} shared interests. The panel lists the same things as text."></canvas>
+      <div class="sky-top">
+        <a class="glass-btn glass" href="#/" aria-label="Back to your groups">${ICON.back}</a>
+        <div class="glass glass-title"><b>${esc(G.group.name)}</b><span>${people.length} ${people.length === 1 ? "person" : "people"} · ${model.bodies.length} shared</span></div>
+        <button class="glass-btn glass" id="inv" type="button" aria-label="Invite someone">${ICON.invite}</button>
+      </div>
+      <div class="sky-mode" id="mode" ${people.length < 2 ? "hidden" : ""}>
+        <div class="glass seg2" id="seg" data-on="group" role="group" aria-label="Viewpoint">
+          <i class="thumb"></i>
+          <button type="button" data-mode="group" aria-pressed="true">Group</button>
+          <button type="button" data-mode="you" aria-pressed="false">You</button>
+        </div>
+        <button class="glass focus-chip" id="unfocus" type="button" hidden></button>
+      </div>
+      <section class="glass sheet" id="sheet" aria-label="Details">
+        <div class="sheet-head" id="sheetHead"><div class="sheet-grab"><i></i></div><div class="sheet-title" id="sheetTitle"></div></div>
+        <div class="sheet-body" id="sheetBody"></div>
+      </section>
+    </div>`;
+  window.scrollTo(0, 0);
+
+  const stage = $("#stage"), sheet = $("#sheet"), body = $("#sheetBody"), titleEl = $("#sheetTitle");
+  const sky = new Sky($("#sky"), { meId: me.id, nameOf: nameFor, catSlug, onSelect: (s) => setSel(s, true) });
+  activeSky = sky;
+  sky.setData(model, score);
+
+  let sel = null, focus = null, detent = showInvite ? "half" : "peek", inviteOpen = !!showInvite;
+  let H = 0, hFull = 0;
+
+  /* ---- sheet geometry and drag ---------------------------------------- */
+  const visible = (d) => (d === "peek" ? 94 : d === "half" ? Math.round(H * 0.5) : hFull);
+  function applyDetent() {
+    sheet.style.setProperty("--sheet-y", `${hFull - visible(detent)}px`);
+    sky.setInsets({ top: 112, bottom: Math.min(visible(detent), H * 0.5) });
+  }
+  function measure() {
+    H = stage.clientHeight; hFull = Math.round(H * 0.88);
+    sheet.style.setProperty("--sheet-h", `${hFull}px`);
+    applyDetent();
+  }
+  measure();
+  const ro = new ResizeObserver(measure); ro.observe(stage);
+  activeCleanup = () => ro.disconnect();
+
+  const head = $("#sheetHead");
+  let drag = null;
+  head.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button, a")) return;
+    head.setPointerCapture?.(e.pointerId);
+    drag = { y0: e.clientY, v0: visible(detent), v: visible(detent), lastY: e.clientY, lastT: performance.now(), vy: 0 };
+    sheet.classList.add("dragging");
+  });
+  head.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    drag.v = clampN(drag.v0 - (e.clientY - drag.y0), 120, hFull);
+    sheet.style.setProperty("--sheet-y", `${hFull - drag.v}px`);
+    const now = performance.now();
+    drag.vy = (e.clientY - drag.lastY) / Math.max(1, now - drag.lastT);
+    drag.lastY = e.clientY; drag.lastT = now;
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    sheet.classList.remove("dragging");
+    if (Math.abs(e.clientY - drag.y0) < 6) detent = detent === "peek" ? "half" : "peek";      // a tap on the grabber
+    else {
+      const projected = drag.v - drag.vy * 160;                                              // let a flick carry on
+      detent = [["peek", visible("peek")], ["half", visible("half")], ["full", visible("full")]]
+        .sort((a, b) => Math.abs(a[1] - projected) - Math.abs(b[1] - projected))[0][0];
+    }
+    drag = null; applyDetent();
+  };
+  head.addEventListener("pointerup", endDrag);
+  head.addEventListener("pointercancel", endDrag);
+
+  /* ---- sheet content ------------------------------------------------------ */
+  const rimClass = (b) => (b.rim === "dashed" ? "dashed" : b.rim === "double" ? "double" : "");
+  const bodyRow = (b) => `<li><button class="row-btn" type="button" data-body="${esc(b.id)}">
+      <span class="dot ${rimClass(b)}" style="${dotStyle(b.cat)}"></span>
+      <span class="lbl">${esc(b.label)}<small>${esc(catLabel(b.cat))}</small></span>
+      <span class="val">${b.count} of ${people.length}</span></button></li>`;
+
+  function renderSheet() {
+    if (sel?.kind === "body" && bodyById[sel.id]) return renderBody(bodyById[sel.id]);
+    if (sel?.kind === "person" && G.byId[sel.id]) return renderPerson(sel.id);
+    renderOverview();
+  }
+
+  function renderOverview() {
+    titleEl.innerHTML = `<h2>Everyone</h2><span class="sub">${people.length} here</span>`;
+    const ranked = [...others].map((p) => ({ p, s: score(me.id, p.user_id) }))
+      .sort((a, b) => b.s - a.s || nameOf(a.p).localeCompare(nameOf(b.p)));
+    body.innerHTML = `
+      ${mine === 0 ? `<div class="notice"><strong>Add a few things about yourself</strong> and you'll start to show up in the picture.
+        <div style="margin-top:8px"><a class="btn" style="display:inline-grid;place-items:center" href="#/me">Start</a></div></div>` : ""}
+      <div id="invite-slot"></div>
+      <div><h3>Common ground</h3>
+        ${model.bodies.length
+          ? `<ul class="inset">${model.bodies.map(bodyRow).join("")}</ul>`
+          : `<p class="sheet-note">${people.length > 1 ? "Nothing shared yet. As people add more, the overlaps appear here and in the picture." : "Just you so far. Invite someone and the sky fills in."}</p>`}
+      </div>
+      <div><h3>People</h3>
+        <ul class="inset">
+          <li><button class="row-btn" type="button" data-person="${esc(me.id)}"><span class="dot" style="background:var(--ink)"></span>
+            <span class="lbl">You<small>${mine} thing${mine === 1 ? "" : "s"}</small></span><span class="val"></span></button></li>
+          ${ranked.map(({ p, s }) => `<li><button class="row-btn" type="button" data-person="${esc(p.user_id)}"><span class="dot" style="background:var(--ink)"></span>
+            <span class="lbl">${esc(nameOf(p))}<small>${n[p.user_id] || 0} thing${(n[p.user_id] || 0) === 1 ? "" : "s"}</small></span>
+            <span class="val">${s}%</span></button></li>`).join("")}
+        </ul>
+      </div>
+      <div class="legend" aria-label="Key">
+        <span><i class="dot" style="background:var(--ink-faint)"></i> shared like</span>
+        <span><i class="dot dashed" style="background:var(--ink-faint);color:var(--ink-faint)"></i> shared dislike</span>
+        <span><i class="dot double" style="background:var(--ink-faint);color:var(--ink-faint)"></i> shared dealbreaker</span>
+        <span style="color:var(--sky-repel)">✕ opposite feelings</span>
+      </div>
+      <p class="sheet-note" style="text-align:center">Everyone sees concepts, never what anyone typed.</p>`;
+    if (inviteOpen) renderInvite($("#invite-slot", body), gid);
+  }
+
+  function renderPerson(id) {
+    const isMe = id === me.id;
+    const s = isMe ? null : score(me.id, id);
+    titleEl.innerHTML = `<h2>${esc(nameFor(id))}</h2><span class="sub">${isMe ? `${mine} thing${mine === 1 ? "" : "s"}` : `${s}% with you`}</span>
+      <button class="btn quiet" id="done" type="button" style="min-height:32px;padding:0 var(--space-3)">Done</button>`;
+    // "In common" means on the same side of it: both into it, or both against it.
+    // Opposite feelings about the same thing is friction, and is listed separately.
+    const side = (b, u) => b.members.find((m) => m.user === u)?.stance;
+    const mutual = isMe ? [] : model.bodies.filter((b) => {
+      const x = side(b, me.id), y = side(b, id);
+      return x && y && (x === "like") === (y === "like");
+    });
+    const repel = isMe ? null : model.repels.find((r) => (r.a === me.id && r.b === id) || (r.a === id && r.b === me.id));
+    const theirs = model.dust.filter((d) => d.user === id);
+    const inBodies = model.bodies.filter((b) => b.members.some((m) => m.user === id));
+    const viewing = focus === id;
+    body.innerHTML = `
+      <div class="sheet-actions">
+        <button class="btn primary" id="from" type="button">${viewing ? "Back to group" : isMe ? "View from you" : `View from ${esc(short(nameOf(G.byId[id]), 12))}`}</button>
+        <a class="btn" href="${isMe ? "#/me" : pairHref(gid, me.id, id)}">${isMe ? "Edit yours" : "Compare"}</a>
+      </div>
+      ${isMe && mine === 0 ? `<div class="notice">Nothing here yet. <a href="#/me">Add a few things</a> about yourself.</div>` : ""}
+      ${!isMe ? `<div><h3>In common with you</h3>${mutual.length
+          ? `<ul class="inset">${mutual.map(bodyRow).join("")}</ul>` : `<p class="sheet-note">Nothing shared yet.</p>`}</div>` : ""}
+      ${repel ? `<div><h3>Feel differently about</h3><ul class="chips">${repel.concepts.map((c) => `<li class="chip dealbreaker"><span class="sym" aria-hidden="true">✕</span><span>${esc(c)}</span></li>`).join("")}</ul></div>` : ""}
+      ${isMe && inBodies.length ? `<div><h3>You share</h3><ul class="inset">${inBodies.map(bodyRow).join("")}</ul></div>` : ""}
+      ${theirs.length ? `<div><h3>${isMe ? "Only you" : `Only ${esc(nameOf(G.byId[id]))}`}</h3><ul class="chips">${theirs.map((d) => chip(d.concept, d.stance)).join("")}</ul></div>` : ""}`;
+  }
+
+  function renderBody(b) {
+    titleEl.innerHTML = `<h2>${esc(b.label)}</h2><span class="sub">${b.count} of ${people.length}</span>
+      <button class="btn quiet" id="done" type="button" style="min-height:32px;padding:0 var(--space-3)">Done</button>`;
+    const into = b.members.filter((m) => m.stance === "like").length, against = b.count - into;
+    body.innerHTML = `
+      <p class="sheet-note"><span class="dot ${rimClass(b)}" style="${dotStyle(b.cat)};vertical-align:-2px;margin-right:6px"></span>${esc(catLabel(b.cat))}</p>
+      <div><h3>Who</h3><ul class="chips">${b.members.map((m) =>
+        chip(`${nameFor(m.user)}${m.concept !== b.label ? ` (${m.concept})` : ""}`, m.stance)).join("")}</ul></div>
+      ${into && against ? `<p class="sheet-note">Opinions differ here: ${into} into it, ${against} against.</p>` : ""}`;
+  }
+
+  /* ---- selection and viewpoint -------------------------------------------- */
+  function setSel(s, fromSky = false) {
+    sel = s; sky.select(s); renderSheet();
+    if (s && detent === "peek") { detent = "half"; applyDetent(); }
+    else if (!s && fromSky && detent === "half") { detent = "peek"; applyDetent(); }
+  }
+
+  const seg = $("#seg"), chipEl = $("#unfocus");
+  function updateMode() {
+    const on = focus === null ? "group" : focus === me.id ? "you" : "none";
+    seg.dataset.on = on;
+    $$("button", seg).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === on)));
+    if (focus && focus !== me.id) { chipEl.hidden = false; chipEl.innerHTML = `From ${esc(short(nameOf(G.byId[focus]), 12))} ${ICON.x}`; chipEl.setAttribute("aria-label", "Back to the group view"); }
+    else chipEl.hidden = true;
+  }
+  function setFocus(id) {
+    focus = id; sky.setFocus(id); updateMode(); renderSheet();
+  }
+  seg.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-mode]"); if (!b) return;
+    setFocus(b.dataset.mode === "you" ? me.id : null);
+  });
+  chipEl.addEventListener("click", () => setFocus(null));
+
+  /* ---- sheet clicks ------------------------------------------------------------ */
+  body.addEventListener("click", (e) => {
+    const bb = e.target.closest("[data-body]"); if (bb) return setSel({ kind: "body", id: bb.dataset.body });
+    const pp = e.target.closest("[data-person]"); if (pp) return setSel({ kind: "person", id: pp.dataset.person });
+    if (e.target.closest("#from")) return setFocus(focus === sel.id ? null : sel.id);
+  });
+  titleEl.addEventListener("click", (e) => { if (e.target.closest("#done")) setSel(null); });
+
+  $("#inv").addEventListener("click", () => {
+    inviteOpen = !inviteOpen;
+    if (sel) setSel(null); else renderSheet();
+    if (inviteOpen && detent === "peek") { detent = "half"; applyDetent(); }
   });
 
-  const ids = people.map((p) => p.user_id);
-  const pos = layoutMap(ids, (a, b) => scoreToDistance(score(a, b)));
-  const nmax = Math.max(1, ...ids.map((i) => n[i]));
-  const SCALE = 0.74;
+  renderSheet(); updateMode(); applyDetent();
+}
 
-  const nodes = people.map((p) => {
-    const c = pos[p.user_id], cx = c.x * SCALE, cy = c.y * SCALE;
-    const r = 0.07 + 0.16 * Math.sqrt(n[p.user_id] / nmax);
-    const isMe = p.user_id === me.id;
-    const s = isMe ? null : score(me.id, p.user_id);
-    const label = isMe ? "You" : nameOf(p);
-    const aria = isMe ? "You" : `${nameOf(p)}, ${s} percent with you`;
-    const href = isMe ? "#/me" : pairHref(gid, me.id, p.user_id);
-    return `<a href="${href}" aria-label="${esc(aria)}">
-      <circle class="halo${isMe ? " me" : ""}" cx="${cx.toFixed(3)}" cy="${cy.toFixed(3)}" r="${r.toFixed(3)}"/>
-      <circle class="dot" cx="${cx.toFixed(3)}" cy="${cy.toFixed(3)}" r="0.022"/>
-      <text class="label" x="${cx.toFixed(3)}" y="${(cy + r + 0.1).toFixed(3)}" font-size="0.075">${esc(short(label))}</text>
-    </a>`;
-  }).join("");
-
-  const ranked = others
-    .map((p) => ({ p, r: G.pair.get(pairKey(me.id, p.user_id)), s: score(me.id, p.user_id) }))
-    .sort((a, b) => b.s - a.s || nameOf(a.p).localeCompare(nameOf(b.p)));
-
-  page(`
-    ${mine === 0 ? `<div class="notice"><strong>Add a few things about yourself</strong> and you'll appear on the map.
-      <div style="margin-top:8px"><a class="btn" style="display:inline-grid;place-items:center" href="#/me">Start</a></div></div>` : ""}
-    <div id="invite-slot"></div>
-    <section class="card">
-      <h2>The map</h2>
-      ${people.length > 1
-        ? `<svg class="viz map" viewBox="-1.2 -1.2 2.4 2.4" role="group" aria-label="Map of ${people.length} people. Closer together means more in common.">${nodes}</svg>
-           <p class="small muted" style="margin:8px 0 0">Closer means more in common. Bigger means more said. Tap anyone.</p>`
-        : `<p class="muted">Just you so far. Send an invite and the map fills in.</p>`}
-    </section>
-    ${ranked.length ? `<section class="card">
-      <h2>You and everyone</h2>
-      <ul class="list">${ranked.map(({ p, r, s }) => `<li>
-        <a class="person-row" href="${pairHref(gid, me.id, p.user_id)}">
-          <span class="name">${esc(nameOf(p))}</span>
-          <span class="score">${s}<span class="small muted">%</span></span>
-          <span class="meta">${r ? `${r.matches} in common` : "nothing yet"}${r && r.shared_dealbreakers ? ` · ${r.shared_dealbreakers} shared dealbreaker${r.shared_dealbreakers > 1 ? "s" : ""}` : ""}${r && r.friction ? ` · ${r.friction} friction` : ""}</span>
-          <span class="bar-meter" aria-hidden="true"><i style="width:${s}%"></i></span>
-        </a></li>`).join("")}</ul>
-    </section>` : ""}
-    <p class="small muted" style="text-align:center">${people.length} in this group. Everyone sees concepts, never what anyone typed.</p>
-  `);
-
-  const slot = $("#invite-slot");
-  const toggle = async () => {
-    if (slot.firstChild) { slot.innerHTML = ""; return; }
-    await renderInvite(slot, gid);
-  };
-  $("#inv", $bar).addEventListener("click", toggle);
-  if (showInvite) renderInvite(slot, gid);
+// Clipboard with a fallback: navigator.clipboard needs a secure context and a
+// user gesture, and some in-app browsers refuse it. The old-style select-and-copy
+// still works in most of those.
+async function copyText(text, field) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fall through */ }
+  try {
+    if (field) { field.focus(); field.select(); field.setSelectionRange(0, text.length); }
+    return document.execCommand("copy");
+  } catch { return false; }
 }
 
 async function renderInvite(slot, gid) {
@@ -344,16 +527,23 @@ async function renderInvite(slot, gid) {
       <h2>Invite someone</h2>
       <p class="muted small">Anyone with this can join. It expires ${esc(new Date(inv.expires_at).toLocaleDateString())}.</p>
       <div class="code" aria-label="Invite code">${esc(inv.code)}</div>
+      <input type="text" id="linkfield" readonly value="${esc(link)}" aria-label="Invite link">
       <div class="row">
-        <button class="btn primary grow" id="share" type="button">${navigator.share ? "Share link" : "Copy link"}</button>
+        <button class="btn primary grow" id="copy" type="button">Copy link</button>
+        ${navigator.share ? `<button class="btn grow" id="share" type="button">Share…</button>` : ""}
         <button class="btn grow" id="newcode" type="button">New code</button>
       </div>
     </section>`;
-    $("#share", slot).addEventListener("click", async () => {
-      try {
-        if (navigator.share) await navigator.share({ title: CONFIG.NAME, text: `Join ${CONFIG.NAME}`, url: link });
-        else { await navigator.clipboard.writeText(link); toast("Link copied."); }
-      } catch (e) { if (e.name !== "AbortError") toast(link); }
+    const field = $("#linkfield", slot);
+    field.addEventListener("focus", () => field.select());
+    $("#copy", slot).addEventListener("click", async () => {
+      if (await copyText(link, field)) toast("Link copied.");
+      else { field.focus(); field.select(); toast("Press and hold the link to copy it."); }
+    });
+    const shareBtn = $("#share", slot);
+    if (shareBtn) shareBtn.addEventListener("click", async () => {
+      try { await navigator.share({ title: CONFIG.NAME, text: `Join ${CONFIG.NAME}`, url: link }); }
+      catch (e) { if (e.name !== "AbortError") { field.focus(); field.select(); toast("Couldn't open sharing. The link is selected."); } }
     });
     $("#newcode", slot).addEventListener("click", async () => {
       try { await api.newInvite(gid); } catch (e) { return toast(e.message); }

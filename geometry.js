@@ -106,6 +106,61 @@ export function layoutStress(pos, dist) {
   return tot ? Math.sqrt(err / tot) : 0;
 }
 
+/* ---- the group map in three dimensions -----------------------------
+   Same stress majorisation as layoutMap, one dimension up. The start is
+   a Fibonacci sphere so the layout is deterministic and genuinely 3D
+   rather than collapsing onto a plane when the scores allow a better fit
+   with some depth. Returns { [id]: [x, y, z] } scaled to radius 1.
+   ------------------------------------------------------------------ */
+export function layoutMap3(ids, dist, iterations = 300) {
+  const order = [...ids].sort();
+  const n = order.length;
+  const out = {};
+  if (n === 0) return out;
+  if (n === 1) { out[order[0]] = [0, 0, 0]; return out; }
+  if (n === 2) {
+    const d = dist(order[0], order[1]);
+    out[order[0]] = [-d / 2, 0, 0]; out[order[1]] = [d / 2, 0, 0];
+    return fit3(out);
+  }
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  let X = order.map((_, i) => {
+    const y = 1 - (2 * (i + 0.5)) / n;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const a = golden * i;
+    const wobble = 1 + 0.07 * Math.sin(i * 12.9898);
+    return [Math.cos(a) * r * wobble, y * wobble, Math.sin(a) * r * wobble];
+  });
+  const D = order.map((a) => order.map((b) => (a === b ? 0 : dist(a, b))));
+  for (let it = 0; it < iterations; it++) {
+    X = X.map((p, i) => {
+      const acc = [0, 0, 0];
+      for (let j = 0; j < n; j++) {
+        if (j === i) continue;
+        const d = [p[0] - X[j][0], p[1] - X[j][1], p[2] - X[j][2]];
+        const len = Math.hypot(d[0], d[1], d[2]) || 1e-9;
+        for (let k = 0; k < 3; k++) acc[k] += X[j][k] + (D[i][j] * d[k]) / len;
+      }
+      return acc.map((v) => v / (n - 1));
+    });
+  }
+  order.forEach((id, i) => { out[id] = X[i]; });
+  return fit3(out);
+}
+
+function fit3(pos) {
+  const ids = Object.keys(pos);
+  const c = [0, 1, 2].map((k) => ids.reduce((sum, id) => sum + pos[id][k], 0) / ids.length);
+  let far = 0;
+  for (const id of ids) {
+    pos[id] = pos[id].map((v, k) => v - c[k]);
+    far = Math.max(far, Math.hypot(...pos[id]));
+  }
+  const s = far > 1e-9 ? 1 / far : 1;
+  for (const id of ids) pos[id] = pos[id].map((v) => v * s);
+  return pos;
+}
+
 /* ---- the pair Venn --------------------------------------------- */
 
 // Area of the lens where circles of radius r1 and r2 overlap, centres d apart.

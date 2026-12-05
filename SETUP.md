@@ -16,11 +16,12 @@ something comparable. Budget about forty minutes.
 **Supabase** holds the people, the groups, and what everyone has said. It also
 sends the sign-in emails and runs the one function that does the matching.
 
-**Claude and OpenAI** do the language work, behind that function. Claude reads
-what someone typed and pulls out short concepts ("felines" becomes "cats").
-OpenAI turns each concept into a vector, which is how "cats" and "felines" end
-up recognised as close. Neither one sees anything beyond the text of the entry
-being processed.
+**Claude and Supabase's built-in embedding model** do the language work, behind
+that function. Claude reads what someone typed and pulls out short concepts
+("felines" becomes "cats") with a one-line description of each. The embedding
+model, which runs inside Supabase and needs no key, turns that into a vector,
+which is how "cats" and "felines" end up recognised as close. Only Claude sees
+the text of an entry, and only the entry being processed.
 
 ---
 
@@ -29,7 +30,7 @@ being processed.
 [github.com/new](https://github.com/new). Name it whatever you like and set it
 to **Public** (GitHub only hosts sites from public repos on the free plan).
 Nothing secret ends up in these files: the database key is designed to be
-public, and the API keys for Claude and OpenAI live inside Supabase, never in
+public, and the API key for Claude lives inside Supabase, never in
 the repo.
 
 Drag in everything from inside the `overlap` folder, so that `index.html` sits
@@ -66,8 +67,8 @@ commit.
 Sign-in emails send people back to your site, and Supabase will only do that
 for addresses it knows. **Authentication → URL Configuration**:
 
-- **Site URL**: your site's address, for example `https://www.frenn.club/`
-- **Redirect URLs** → Add: `https://www.frenn.club/**`
+- **Site URL**: your site's address, for example `https://yourname.github.io/overlap/`
+- **Redirect URLs** → Add: `https://yourname.github.io/overlap/**`
 
 The `/**` matters. Skip this and sign-in fails with no useful message.
 
@@ -95,21 +96,17 @@ friends all signing up in one evening will hit 2 immediately.
 
 ## 6 · Deploy the matching function
 
-You need two API keys first:
+You need one API key first:
 
-- **Claude**: [console.anthropic.com](https://console.anthropic.com) → API keys
-- **OpenAI**: [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
-  (you may already have one from Offcuts' `transcribe`; reuse it)
+- **Claude**: [console.anthropic.com](https://console.anthropic.com) → API keys.
+  Add a few dollars of credit under Billing, or every call fails with a 400.
 
 Then in Supabase: **Edge Functions → Deploy a new function**. Name it exactly
 `ingest`. Paste in the contents of `functions/ingest/index.ts`. Deploy.
 
-**Project Settings → Edge Functions → Secrets**, add:
+**Project Settings → Edge Functions → Secrets**, add `ANTHROPIC_API_KEY`.
 
-- `ANTHROPIC_API_KEY`
-- `OPENAI_API_KEY`
-
-**Set a monthly spend limit on both accounts** while you are in there. Each
+**Set a monthly spend limit on your Anthropic account** while you are in there. Each
 entry costs a fraction of a cent, but this app lets anyone with the link sign
 up, and a limit is what makes that safe. See the note at the bottom.
 
@@ -151,10 +148,12 @@ Three things decide whether the results feel right, and all three are rows in
 a table, not code. Open **Table Editor** and change them while you watch real
 results.
 
-**`app_settings` → `match_threshold`** (starts at 0.5). The similarity two
+**`app_settings` → `match_threshold`** (starts at 0.86, measured against the
+embedding model on a dozen test pairs). The similarity two
 concepts need before they count as "the same thing". Too low and unrelated
-things match; too high and "cats" never meets "felines". This number is a
-starting guess, not a measurement. Add a few real pairs and adjust it.
+things match; too high and "cats" never meets "felines". Related neighbours such as cats and dogs score high
+enough to match at any threshold that also catches real synonyms; that is a limit of a
+small model, not a bug. Try real pairs and adjust.
 
 **`stance_weights`**. What each combination is worth. Shared likes are +1, a
 shared dealbreaker is +2, a like against a dealbreaker is −2. Change the
@@ -175,8 +174,8 @@ sender address.
 Redirect URLs.
 
 **An entry says "Couldn't process that".** Open **Edge Functions → ingest →
-Logs**. A 401 from Anthropic or OpenAI is a bad or missing key; a 429 is a
-spend limit or rate limit.
+Logs**. A 401 from Anthropic is a bad or missing key; a 400 is often a
+missing credit balance; a 429 is a spend limit or rate limit.
 
 **Entries stay on "Working out what to share".** The function isn't deployed
 under the exact name `ingest`, or it crashed. Check its logs, then tap

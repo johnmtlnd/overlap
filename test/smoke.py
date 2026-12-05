@@ -212,9 +212,21 @@ try:
         pg.fill("#create input[name=name]", "Hike crew"); pg.click("#create button")
         pg.wait_for_selector("text=Invite someone")
         check("creating a group lands in it with an invite ready", "g-new" in pg.url and pg.locator(".code").inner_text() == "ABCDEF123456")
+        # the invite link must be visible, selectable, and copyable
+        link_val = pg.input_value("#linkfield")
+        check("invite link is shown in a read-only field", link_val.endswith("?join=ABCDEF123456") and pg.get_attribute("#linkfield", "readonly") is not None, link_val)
+        check("the copy button is always present", pg.locator("#copy").inner_text() == "Copy link")
+        ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE.split("#")[0].rstrip("/"))
+        pg.click("#copy"); pg.wait_for_selector("#toast.show")
+        check("tapping Copy link puts the link on the clipboard", pg.evaluate("navigator.clipboard.readText()") == link_val)
+        check("and says so", "copied" in pg.inner_text("#toast").lower())
+        # when the clipboard API is refused, the old select-and-copy path still runs
+        pg.evaluate("window.__copied = 0; document.execCommand = (c) => { window.__copied++; return true; }; Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true });")
+        pg.click("#copy"); pg.wait_for_timeout(300)
+        check("a refused clipboard falls back to select-and-copy", pg.evaluate("window.__copied") == 1)
         pg.goto(BASE + "#/")
         pg.fill("#join input[name=code]", "BADCODE"); pg.click("#join button")
-        pg.wait_for_selector("#toast.show")
+        pg.wait_for_function("document.querySelector('#toast').textContent.includes('invalid')")
         check("a bad join code shows the server's plain-English message", "invalid or has expired" in pg.inner_text("#toast"))
         pg.fill("#join input[name=code]", "abcdef123456"); pg.click("#join button")
         pg.wait_for_url(re.compile(r"#/g/g1"))
@@ -229,33 +241,89 @@ try:
         check("signed-in invite link joins straight away and cleans the URL", "join=" not in pg.url)
         ctx.close()
 
-        # ---- the map --------------------------------------------------------------
+        # ---- the sky --------------------------------------------------------------
         D = fresh()
         pg, ctx, errs = new_page(browser, url=BASE + "#/g/g1")
-        pg.wait_for_selector("svg.map")
-        check("map draws one node per person", pg.locator("svg.map a").count() == 4)
-        check("every node is a labelled link", all(pg.locator("svg.map a").nth(i).get_attribute("aria-label") for i in range(4)))
-        check("ranked list leads with the best match", pg.locator(".person-row .name").first.inner_text() == "Alice")
-        check("ranked list shows the score", "70" in pg.locator(".person-row .score").first.inner_text())
-        check("ranked list mentions shared dealbreakers and friction", "1 shared dealbreaker" in pg.locator(".person-row .meta").first.inner_text()
-              and "1 friction" in pg.locator(".person-row .meta").first.inner_text())
-        check("map has no horizontal scroll at 390px", no_hscroll(pg))
-        # the map really does place Alice nearer to me than Ben
-        pos = pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('svg.map a')].map(a => {
-            const c = a.querySelector('.dot'); return [a.getAttribute('aria-label').split(',')[0], [+c.getAttribute('cx'), +c.getAttribute('cy')]]; }))""")
-        d = lambda p, q: ((pos[p][0]-pos[q][0])**2 + (pos[p][1]-pos[q][1])**2) ** 0.5
-        mallory = next(k for k in pos if "Mallory" in k)
-        check("on the map, the 70% match sits closer to you than the 0% ones",
-              d("You", "Alice") < d("You", "Ben") and d("You", "Alice") < d("You", mallory),
-              f"alice={d('You','Alice'):.2f} ben={d('You','Ben'):.2f} mallory={d('You',mallory):.2f}")
-        check("hostile display name was rendered as text, not markup", pg.evaluate("window.__xss") is None)
-        check("the hostile name is visible literally in the list", pg.locator("text=Mallory").count() >= 1)
+        pg.wait_for_selector("canvas#sky")
+        pg.wait_for_function("document.querySelector('#sky').__items && document.querySelector('#sky').__items().length > 0")
+        pg.wait_for_timeout(1500)       # let the entrance animation finish
+        items = lambda: pg.evaluate("document.querySelector('#sky').__items()")
+        kinds = lambda k: [i for i in items() if i["kind"] == k]
+        check("the sky draws one star per person", len(kinds("person")) == 4, str(len(kinds("person"))))
+        check("and one body per shared interest (cats, smoking, hiking, techno)", len(kinds("body")) == 4, str(len(kinds("body"))))
+        check("interests only one person has become dust", len(kinds("dust")) == 2, str(len(kinds("dust"))))
+        painted = pg.evaluate("""() => { const c = document.querySelector('#sky'); const x = c.getContext('2d');
+            const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n; }""")
+        check("the canvas is actually painted", painted > 2000, str(painted))
+        check("the canvas describes itself to screen readers", "4 people" in pg.get_attribute("#sky", "aria-label") and "4 shared" in pg.inner_text(".glass-title"))
+        rows = pg.locator("#sheetBody [data-person]")
+        check("the sheet lists everyone, you first, best match next", rows.count() == 4 and "You" in rows.nth(0).inner_text() and "Alice" in rows.nth(1).inner_text())
+        check("the sheet shows the score", "70%" in rows.nth(1).inner_text())
+        common = pg.locator("#sheetBody [data-body]")
+        check("common ground lists every body, biggest first", common.count() == 4 and "smoking" in common.nth(0).inner_text() and "3 of 4" in common.nth(0).inner_text())
+        check("hostile display name is text, not markup", pg.evaluate("window.__xss") is None and pg.locator("text=Mallory").count() >= 1)
+        check("the sky screen has no horizontal scroll at 390px", no_hscroll(pg))
+        check("the immersive screen replaces the normal header", pg.evaluate("document.body.classList.contains('immersive')") and not pg.locator("#bar").is_visible())
         shot(pg, "03-group")
+
+        # taps: a body, empty space, a star
+        def centre(kind, ident):
+            return next(i for i in items() if i["kind"] == kind and ident in i["id"])
+        smoke = next(i for i in kinds("body") if pg.evaluate("(id) => document.querySelector('#sky').__sky.model.bodies.find(b => b.id === id).label", i["id"]) == "smoking")
+        pg.touchscreen.tap(smoke["x"], smoke["y"]); pg.wait_for_timeout(500)
+        check("tapping a bubble opens it in the sheet", pg.locator("#sheetTitle h2").inner_text() == "smoking" and "3 of 4" in pg.locator("#sheetTitle .sub").inner_text())
+        check("the bubble's members are listed with their stance", pg.locator("#sheetBody .chip").count() == 3 and pg.locator("#sheetBody .chip.dealbreaker").count() == 2)
+        check("disagreement is called out", "opinions differ" in pg.inner_text("#sheetBody").lower() and "1 into it, 2 against" in pg.inner_text("#sheetBody"))
+        check("selecting something lifts the sheet from its peek", pg.evaluate("document.querySelector('#sheet').getBoundingClientRect().top") < 844 - 200)
+        shot(pg, "03b-body")
+        pg.touchscreen.tap(6, 330); pg.wait_for_timeout(400)
+        check("tapping empty sky goes back to everyone", pg.locator("#sheetTitle h2").inner_text() == "Everyone")
+        alice = next(i for i in kinds("person") if pg.evaluate("(id) => id", i["id"]) == "u-alice")
+        pg.touchscreen.tap(alice["x"], alice["y"]); pg.wait_for_timeout(500)
+        check("tapping a star opens that person", pg.locator("#sheetTitle h2").inner_text() == "Alice" and "70% with you" in pg.locator("#sheetTitle .sub").inner_text())
+        check("their shared interests with you are listed", pg.locator("#sheetBody .inset [data-body]").count() == 3)
+        check("friction with you is listed", "techno" in pg.inner_text("#sheetBody").lower() and "feel differently" in pg.inner_text("#sheetBody").lower())
+        check("the hostile concept shows as literal text", "<script>" in pg.inner_text("#sheetBody") and pg.evaluate("window.__xss") is None)
+        shot(pg, "03c-person")
+
+        # viewpoint
+        pg.click("#from"); pg.wait_for_timeout(1100)
+        check("View from them re-centres on them", pg.evaluate("document.querySelector('#sky').__sky.focus") == "u-alice" and pg.locator("#unfocus").is_visible())
+        check("the toggle shows neither tab while viewing someone else", pg.get_attribute("#seg", "data-on") == "none")
+        pg.click("#unfocus"); pg.wait_for_timeout(300)
+        check("the chip takes you back to the group", pg.evaluate("document.querySelector('#sky').__sky.focus") is None and pg.get_attribute("#seg", "data-on") == "group")
+        pg.click("#seg button[data-mode=you]"); pg.wait_for_timeout(1100)
+        pos = pg.evaluate("document.querySelector('#sky').__sky.cur.people")
+        norm = lambda v: sum(x * x for x in v) ** 0.5
+        mallory = next(k for k in pos if k not in ("u-me", "u-alice", "u-ben"))
+        check("in You view, you sit at the centre", norm(pos["u-me"]) < 1e-6)
+        check("in You view, the 70% match orbits closer than the 0% ones", norm(pos["u-alice"]) < norm(pos["u-ben"]) and norm(pos["u-alice"]) < norm(pos[mallory]),
+              f"alice={norm(pos['u-alice']):.2f} ben={norm(pos['u-ben']):.2f} m={norm(pos[mallory]):.2f}")
+        check("You view shows the score rings", pg.evaluate("document.querySelector('#sky').__sky.cur.rings.map(r => r.label).join()") == "75%,50%,25%")
+        shot(pg, "03d-you")
+        pg.click("#seg button[data-mode=group]"); pg.wait_for_timeout(900)
+
+        # gestures
+        yaw0 = pg.evaluate("document.querySelector('#sky').__sky.cam.yaw")
+        pg.mouse.move(200, 300); pg.mouse.down(); pg.mouse.move(280, 300, steps=6); pg.mouse.up()
+        check("dragging the sky orbits the camera", abs(pg.evaluate("document.querySelector('#sky').__sky.cam.yaw") - yaw0) > 0.3)
+        z0 = pg.evaluate("document.querySelector('#sky').__sky.cam.zoom")
+        pg.mouse.move(200, 300); pg.mouse.wheel(0, -300); pg.wait_for_timeout(100)
+        check("the wheel zooms", pg.evaluate("document.querySelector('#sky').__sky.cam.zoom") > z0)
+        # sheet detents
+        top0 = pg.evaluate("document.querySelector('#sheet').getBoundingClientRect().top")
+        pg.mouse.move(200, top0 + 14); pg.mouse.down(); pg.mouse.move(200, top0 - 250, steps=8); pg.mouse.up(); pg.wait_for_timeout(500)
+        top1 = pg.evaluate("document.querySelector('#sheet').getBoundingClientRect().top")
+        check("dragging the sheet up opens it", top1 < top0 - 150, f"{top0} -> {top1}")
         check("no script errors on the group page", not errs, str(errs))
 
         # ---- the pair view ----------------------------------------------------------
-        pg.click("a.person-row:has-text('Alice')")
+        pg.click("#done")          # Alice is still open from the taps above
+        check("Done closes the detail and lists everyone again", pg.locator("#sheetTitle h2").inner_text() == "Everyone")
+        pg.click("#sheetBody [data-person=u-alice]")
+        pg.click("#sheetBody a.btn:has-text('Compare')")
         pg.wait_for_selector("svg.venn")
+        check("leaving the sky restores the normal header", not pg.evaluate("document.body.classList.contains('immersive')") and pg.locator("#bar").is_visible())
         check("pair view draws a venn with two sets", pg.locator("svg.venn circle.set").count() == 2)
         check("venn announces itself to screen readers", "3 things in common" in pg.get_attribute("svg.venn", "aria-label"))
         check("venn centre shows the overlap count", pg.locator("svg.venn .count").text_content() == "3")

@@ -155,12 +155,6 @@ label.field { display: grid; gap: var(--space-1); font-size: var(--text-sm); col
 
 /* ---- the map and the venn --------------------------------------- */
 .viz { width: 100%; max-width: 34rem; margin: 0 auto; display: block; touch-action: manipulation; }
-.map .halo { fill: color-mix(in srgb, var(--ink) 7%, transparent); stroke: var(--ink-faint); stroke-width: 0.006; }
-.map .halo.me { fill: color-mix(in srgb, var(--ink) 14%, transparent); stroke: var(--ink); stroke-width: 0.012; }
-.map .dot { fill: var(--ink); }
-.map .label { fill: var(--ink); font-family: var(--font-body); paint-order: stroke; stroke: var(--bg); stroke-width: 0.025; stroke-linejoin: round; text-anchor: middle; }
-.map a { cursor: pointer; }
-.map a:focus-visible .halo, .map a:hover .halo { stroke: var(--ink); stroke-width: 0.014; }
 .venn .set { fill: color-mix(in srgb, var(--ink) 10%, transparent); stroke: var(--ink); stroke-width: 0.5; }
 .venn .set.b { stroke-dasharray: 2 1.2; }
 .venn text { fill: var(--ink); font-family: var(--font-body); text-anchor: middle; }

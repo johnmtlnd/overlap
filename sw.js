@@ -7,15 +7,18 @@
    will happily serve the old one forever.
    ============================================================ */
 
-const SHELL_V = "shell-v1";
+const SHELL_V = "shell-v3";
 const SHELL = [
   "./",
   "./index.html",
   "./app.css",
+  "./sky.css",
   "./theme-glass.css",
   "./app.js",
   "./api.js",
   "./geometry.js",
+  "./sky.js",
+  "./sky-view.js",
   "./config.js",
   "./manifest.webmanifest",
   "./icons/icon.svg",

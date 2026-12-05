@@ -3,7 +3,7 @@
 //
 //  Turns what someone typed into shared facets.
 //
-//    raw text  ──Claude──▶  [{ concept, stance }]  ──embeddings──▶  facets
+//    raw text  ──Claude──▶  [{ concept, stance }]  ──gte-small──▶  facets
 //
 //  Why two steps. An embedding alone captures topic, not stance:
 //  "I love cats" and "I hate cats" land almost on top of each
@@ -17,26 +17,29 @@
 //
 //  Deploy: Supabase dashboard → Edge Functions → Deploy a new
 //  function → name it exactly "ingest" → paste this in.
-//  Secrets: ANTHROPIC_API_KEY, OPENAI_API_KEY (SETUP.md).
+//  Secrets: ANTHROPIC_API_KEY only (SETUP.md). The embedding model runs
+//  inside Supabase, so there is no second vendor and no second key.
 //  Optional: EXTRACT_MODEL (defaults to claude-haiku-5-5).
 // ============================================================
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const EXTRACT_MODEL = Deno.env.get("EXTRACT_MODEL") ?? "claude-haiku-5-5";
-const EMBED_MODEL = "text-embedding-3-small"; // 1536 dims, matches the schema
+const EMBED_MODEL = "gte-small"; // built into the Supabase edge runtime
+const EMBED_DIMS = 384;          // must match extensions.vector(384) in the schema
 const MAX_PER_SUBMISSION = 8;
 const MAX_PER_USER = 200;
 const STANCES = ["like", "dislike", "dealbreaker"] as const;
 type Stance = typeof STANCES[number];
-type Facet = { concept: string; stance: Stance };
+type Facet = { concept: string; stance: Stance; gloss: string };
 
 const SYSTEM = `You turn one person's short note about themselves into structured facets for a friend-compatibility app.
 
-Output ONLY a JSON array, no prose, no code fence. Each element: {"concept": string, "stance": "like" | "dislike" | "dealbreaker"}.
+Output ONLY a JSON array, no prose, no code fence. Each element: {"concept": string, "gloss": string, "stance": "like" | "dislike" | "dealbreaker"}.
 
 Rules:
 - "concept" is a short, plain, lowercase noun phrase, one to four words, naming the thing. Use the most common everyday wording so synonyms collapse: "felines" becomes "cats", "I'm a runner" becomes "running". Do not generalise past what the person meant: "olive drab" stays "olive drab", it does not become "green".
+- "gloss" is four to ten lowercase words saying what kind of thing the concept is, as a dictionary would, so that two different words for the same thing get nearly the same gloss. "cats" gets "domestic felines kept as pets", "felines" gets the same. "olive drab" gets "a dull dark green colour". Describe the thing in general, never the person. It is used only to compare meanings and is never shown.
 - Split a note that mentions several things into several elements. Return at most ${MAX_PER_SUBMISSION}.
 - Stance: you are given a default stance. Keep it unless the note clearly says otherwise for that thing. "hate", "can't stand", "not a fan" mean "dislike". "never", "no way", "deal breaker", "can't be around" mean "dealbreaker". "love", "into", "obsessed with" mean "like".
 - Skip anything that is not a taste, habit, trait or value. Skip anything that names a specific private person, or contains contact details, addresses, or other identifying detail.
@@ -95,7 +98,9 @@ Deno.serve(async (req) => {
       );
     }
 
-    const vectors = await embed(facets.map((f) => f.concept));
+    // The concept alone is too thin for a small embedding model ("olive drab" scores
+    // lower against "green" than "green" does against "smoking"). Adding the gloss fixes that.
+    const vectors = await embed(facets.map((f) => f.gloss ? `${f.concept}, ${f.gloss}` : f.concept));
 
     // Replace, not append, so reprocessing never doubles a facet.
     await service.from("facets").delete().eq("submission_id", sub.id);
@@ -115,7 +120,7 @@ Deno.serve(async (req) => {
       .update({ status: "done", error: null, processed_at: new Date().toISOString() })
       .eq("id", sub.id);
 
-    return json({ ok: true, facets });
+    return json({ ok: true, facets: facets.map(({ concept, stance }) => ({ concept, stance })) });
   } catch (e) {
     if (submissionId) {
       await service.from("submissions")
@@ -138,7 +143,7 @@ async function extract(category: string, stance: Stance, note: string): Promise<
     body: JSON.stringify({
       model: EXTRACT_MODEL,
       max_tokens: 400,
-      temperature: 0,
+      // No temperature/top_p: newer Claude models reject sampling parameters with a 400.
       system: SYSTEM,
       messages: [{
         role: "user",
@@ -175,7 +180,7 @@ export function clean(items: unknown[], fallback: Stance): Facet[] {
   const out: Facet[] = [];
   for (const it of items) {
     if (!it || typeof it !== "object") continue;
-    const o = it as { concept?: unknown; stance?: unknown };
+    const o = it as { concept?: unknown; stance?: unknown; gloss?: unknown };
     if (typeof o.concept !== "string") continue;
     const concept = o.concept.toLowerCase().replace(/[“”"']/g, "").replace(/\s+/g, " ").trim();
     if (!concept || concept.length > 60 || concept.split(" ").length > 5) continue;
@@ -185,28 +190,33 @@ export function clean(items: unknown[], fallback: Stance): Facet[] {
     const key = `${concept}|${stance}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ concept, stance });
+    let gloss = typeof o.gloss === "string"
+      ? o.gloss.toLowerCase().replace(/[“”"']/g, "").replace(/\s+/g, " ").trim().slice(0, 100) : "";
+    if (/@|https?:|www\.|\d{7,}/.test(gloss)) gloss = "";
+    out.push({ concept, stance, gloss });
     if (out.length >= MAX_PER_SUBMISSION) break;
   }
   return out;
 }
 
-/* ---- OpenAI: concepts → vectors ----------------------------- */
+/* ---- Supabase AI: concepts → vectors -------------------------
+   gte-small ships with the edge runtime: no API key, no per-call cost.
+   Concepts are one to five words, so one short run each is cheap. */
+// deno-lint-ignore no-explicit-any
+let session: any;
 async function embed(inputs: string[]): Promise<number[][]> {
-  const r = await fetch("https://api.openai.com/v1/embeddings", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${Deno.env.get("OPENAI_API_KEY")}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ model: EMBED_MODEL, input: inputs }),
-  });
-  if (!r.ok) throw new Error(`embed ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  const d = await r.json();
-  const vecs = (d.data as { index: number; embedding: number[] }[])
-    .sort((a, b) => a.index - b.index).map((x) => x.embedding);
-  if (vecs.length !== inputs.length) throw new Error("embedding count mismatch");
-  return vecs;
+  // deno-lint-ignore no-explicit-any
+  const ai = (globalThis as any).Supabase?.ai;
+  if (!ai?.Session) throw new Error("embed: Supabase.ai is not available in this runtime");
+  session ??= new ai.Session(EMBED_MODEL);
+  const out: number[][] = [];
+  for (const text of inputs) {
+    const v = await session.run(text, { mean_pool: true, normalize: true });
+    const arr = Array.from(v as ArrayLike<number>);
+    if (arr.length !== EMBED_DIMS) throw new Error(`embed: expected ${EMBED_DIMS} dims, got ${arr.length}`);
+    out.push(arr);
+  }
+  return out;
 }
 
 /* ---- plumbing ------------------------------------------------ */

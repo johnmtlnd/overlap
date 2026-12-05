@@ -33,6 +33,25 @@
   --ink-faint: color-mix(in srgb, var(--ink) 44%, transparent);
   --accent:    #E5484D;
 
+
+  /* ---- CATEGORY COLOURS --------------------------------------
+     The ten category hues for the group sky. These are iOS's own
+     system colours (light set here, dark set below), so the bubbles
+     sit in the glass the way native colours do. Keep them as plain
+     hex: the canvas reads them straight out of these variables.
+  */
+  --cat-food:     #FF9500;
+  --cat-music:    #AF52DE;
+  --cat-screen:   #5856D6;
+  --cat-weekends: #FF2D55;
+  --cat-outdoors: #34C759;
+  --cat-hobbies:  #FFCC00;
+  --cat-animals:  #A2845E;
+  --cat-looks:    #32ADE6;
+  --cat-social:   #FF3B30;
+  --cat-life:     #007AFF;
+  --sky-repel:    #E5484D;
+
   /* ---- GLASS -------------------------------------------------
      --surface is the fill; --blur and --saturate are what make
      it glass rather than a tinted box. Saturation above 100% is
@@ -179,6 +198,18 @@
 
     --ink:     #F2F3F5;
     --accent:  #FF6369;
+
+    --cat-food:     #FF9F0A;
+    --cat-music:    #BF5AF2;
+    --cat-screen:   #7D7AFF;
+    --cat-weekends: #FF375F;
+    --cat-outdoors: #30D158;
+    --cat-hobbies:  #FFD60A;
+    --cat-animals:  #AC8E68;
+    --cat-looks:    #64D2FF;
+    --cat-social:   #FF453A;
+    --cat-life:     #0A84FF;
+    --sky-repel:    #FF6369;
 
     --surface:        rgba(255, 255, 255, 0.07);
     --surface-strong: rgba(255, 255, 255, 0.11);
